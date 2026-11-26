@@ -17,6 +17,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile Python code
-        run: python -m compileall -q scripts tests
+        run: python -m compileall -q scripts bin tests
       - name: Run unit tests (synthetic fixtures)
         run: python -m unittest discover -s tests -v

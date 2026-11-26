@@ -1,155 +1,125 @@
-# miRNA-seq FASTQ to raw counts
+# miRNA-seq FASTQ-to-counts
 
-A **study-independent**, configurable single-end (R1) small-RNA-seq workflow that converts FASTQ reads into a raw integer count matrix of known mature miRNAs. **No organ, diagnosis, disease or sample class is built into the code.** Sample names come from the FASTQ filenames or an optional two-column manifest.
+A configurable workflow for quantifying **known mature miRNAs from compatible small-RNA-seq FASTQ files**. It is independent of the sampled tissue, organism, experimental group, and study design. The input samples are discovered from filenames or an optional minimal sample manifest; no phenotype or patient information is required.
 
-The pipeline uses Cutadapt, miRDeep2 (`mapper.pl`, `quantifier.pl`), Bowtie **1**, and an explicitly selected genome and mature/hairpin miRNA reference. Identical mature sequences are grouped into one feature; reads compatible with multiple distinct mature-sequence features are audited but excluded from the unambiguous count matrix. It generates length profiles before/after trimming, logs, per-sample assignment QC, and a checksummed provenance record. FastQC before/after trimming is available with `--fastqc`.
+The workflow uses **Cutadapt**, **miRDeep2** (`mapper.pl`, `quantifier.pl`) and **Bowtie 1**. It creates an integer raw-count matrix, detailed quality-control files and provenance records. Identical mature miRNA sequences are treated as one feature; ambiguously assigned reads are reported separately and are not assigned to a feature.
 
-> **Scope and status.** Python/Conda v2.0 generic interface. Unit tests use synthetic data/mocked binaries. An end-to-end FASTQ pilot on this revised interface, a locked Conda environment, Docker and Nextflow are **not yet verified or provided**. This repository does **not** claim to handle every library preparation or to reproduce undocumented third-party counting policies. See [Methods](docs/METHODS.md) and [Validation](docs/VALIDATION.md).
+**Supported:** single-end R1 miRNA/small-RNA libraries whose adapter/randomer structure is known, compatible mature/hairpin miRNA references, and an uncompressed genome FASTA or existing Bowtie1 index. Paired-end files can be present in the input directory, but only **R1** is analysed. **Not supported automatically:** UMI deduplication, merged paired-end reads, novel miRNA discovery, other small-RNA classes, or differential expression. These require separate methods and must not be inferred from the FASTQ filename.
 
-## Quick start
+## Quick start: Docker
 
-Install [Miniforge/Conda](https://github.com/conda-forge/miniforge), then in Linux/WSL2:
+**Prerequisites:** Docker Engine/Desktop (with Linux containers), Python 3 on the host and enough RAM/disk for genome indexing and the input FASTQ files. The container is built locally. No biological data or reference sequences are distributed with the code.
 
 ```bash
-conda env create -f env/environment.yml
-conda activate mirna-fastq-counts
-python3 -m unittest discover -s tests -v
+# Run once after cloning the repository
+git clone https://github.com/sergio30po/miRNA-seq-FASTQ-to-counts.git
+cd miRNA-seq-FASTQ-to-counts
+docker build -t mirna-fastq-counts:local .
 ```
 
-The Conda file is currently **a candidate specification, not a frozen tested lockfile**. Record the resolved dependency versions and reference hashes for each analysis. For fully offline runs, provide the required programs and references yourself.
-
-Run a read-only input check for ordinary Illumina-style R1 FASTQ files:
+Make sure you have your FASTQ directory, a suitable **uncompressed genomic FASTA**, and matching miRNA mature/hairpin FASTA references. Then run:
 
 ```bash
-python3 scripts/pipeline.py plan \
-  --fastq-dir /path/to/fastqs \
-  --output /path/to/new_results
-```
-
-Then launch the entire processing pipeline in one command:
-
-```bash
-python3 scripts/pipeline.py run \
-  --fastq-dir /path/to/fastqs \
-  --output /path/to/new_results \
-  --mature /path/to/mature.fa \
-  --hairpin /path/to/hairpin.fa \
-  --genome-fasta /path/to/genome.fa \
-  --genome-assembly assembly_release \
+python3 bin/run_docker.py \
+  --fastq-dir /data/my_fastq \
+  --mature /data/references/mature.fa \
+  --hairpin /data/references/hairpin.fa \
+  --genome-fasta /data/references/genome.fa \
+  --output /data/count_results \
   --fastqc
 ```
 
-Supply **either** `--genome-fasta` (builds or reuses a cached Bowtie1 index) **or** `--bowtie-index /path/to/index_prefix` (uses all six existing `.ebwt` or `.ebwtl` index parts). It never downloads the reference automatically. **Genome FASTA, mature and hairpin references must belong to compatible organisms/annotation releases.**
+This invokes Docker with **read-only mounts** for FASTQ and references. It creates `/data/count_results` and a persistent `/data/reference_cache` containing the Bowtie1 index built from the exact genomic FASTA. Both the input directory and the output's **parent directory** must already exist. The output target must be new; nothing is silently overwritten.
 
-Results appear in a new output folder; existing output folders are never overwritten:
+To inspect the Docker command without running it, add `--dry-run`. If you already have a complete Bowtie1 index, replace `--genome-fasta /data/references/genome.fa` with `--bowtie-index /data/references/genome_index_prefix`. The six `.ebwt` (or `.ebwtl`) files must be present.
+
+### Configure your library
+
+Edit `config/pipeline.json`, or override parameters using `--adapter-3prime`, `--adapter-5prime`, `--randomer-5prime`, `--randomer-3prime`, `--min-length`, `--max-length`, `--species`, `--threads`, `--fastq-pattern`, `--sample-regex`, and `--ids`.
+
+```bash
+python3 bin/run_docker.py \
+  --fastq-dir /data/my_fastq \
+  --mature /data/references/mature.fa \
+  --hairpin /data/references/hairpin.fa \
+  --bowtie-index /data/references/index_prefix \
+  --adapter-3prime TGGAATTCTCGGGTGCCAAGG \
+  --randomer-5prime 0 --randomer-3prime 0 \
+  --min-length 18 --species hsa \
+  --output /data/count_results
+```
+
+The adapter and `hsa` values in the example/configuration are **examples, not universal defaults for every protocol**. Verify the kit's chemistry and the organism. The randomer parameters represent *fixed bases to trim*, not UMI-aware deduplication.
+
+For file names not following the standard Illumina `sample_L001_R1_001.fastq.gz` style, use `--fastq-pattern` and `--sample-regex`, or provide an explicit `--metadata` table containing two columns: `sample_id,fastq_r1` (TSV/CSV). Repeated sample IDs indicate distinct sequencing lanes belonging to the *same biological sample*. Do not merge biological replicates.
+
+## Optional: Nextflow + Docker
+
+Nextflow manages the run and enables `-resume` after interruptions, using the **same Python pipeline inside the same Docker image**. Install Nextflow (Java required), build the image once as shown above, and run from the repository root:
+
+```bash
+nextflow run main.nf -profile docker \
+  --fastq_dir /data/my_fastq \
+  --mature /data/references/mature.fa \
+  --hairpin /data/references/hairpin.fa \
+  --genome_fasta /data/references/genome.fa \
+  --outdir /data/nf_output \
+  -resume
+```
+
+Alternatively, use `--bowtie_index /data/references/index_prefix`, or `--fastq_glob '/data/reads/*R1*.fastq.gz'` in place of `--fastq_dir`. Nextflow parameters can override the configuration using underscore names, for example `--randomer_5prime 4 --adapter_3prime ACGT...`. The Nextflow profile uses the locally built `mirna-fastq-counts:local` image; if you change the image name, edit `nextflow.config` accordingly. The current graph performs **one task for the full cohort**, not parallel tasks for each sample. Large datasets require sufficient working storage.
+
+If Docker is unavailable, you can use `-profile conda` after installing Conda/Mamba, or run the Python script directly with the environment described in `env/environment.yml` (on Linux/WSL2). These routes are not equivalent to a tested, locked binary image until their dependency resolution and versions are recorded.
+
+## Inputs, defaults and sample discovery
+
+| Input | Required? | Notes |
+| --- | --- | --- |
+| R1 FASTQ directory | Yes | `.fastq[.gz]` or `.fq[.gz]`; standard R1 files selected when R2 is also present |
+| Mature miRNA FASTA | Yes | e.g. a documented miRBase release, species prefix must match |
+| Hairpin miRNA FASTA | Yes | Same miRNA annotation release as the mature FASTA |
+| Genome FASTA or Bowtie1 index | Yes, exactly one | Genome identity should be backed by source/checksum, not only assembly label |
+| `config/pipeline.json` | Included and editable | Adapter, randomers, lengths, species, threads |
+| Minimal sample manifest | No | Required only when file-name autodiscovery is insufficient |
+
+The default length cutoff is 18 nt; 3′ adapter is `TGGAATTCTCGGGTGCCAAGG`; fixed 5′ and 3′ randomer trimming is disabled. **Do not assume these values fit your library.** Use raw length/adapter QC and the manufacturer protocol to set them.
+
+The workflow validates FASTQ record structures and sample IDs, trims adapter/randomers, profiles read lengths, optionally runs FastQC before and after trimming, collapses and maps unique reads via miRDeep2/Bowtie1, quantifies annotated miRNAs and checks count conservation.
+
+## Results
+
+The output directory includes:
 
 ```text
-new_results/
-├── counts.tsv                      # integer raw counts: feature × sample
-├── miRNA_features.tsv              # equivalence-class annotation
-├── sample_manifest.tsv             # sample / input FASTQ / SHA256
-├── quantification_qc.tsv
+count_results/
+├── counts.tsv                         # mature-sequence feature x sample, integer counts
+├── miRNA_features.tsv                 # feature identifiers and mature sequence annotations
+├── sample_manifest.tsv                # FASTQ paths and SHA256 checksums
+├── quantification_qc.tsv              # assigned, ambiguous, unassigned counts
 ├── ambiguous_mature_assignments.tsv
-├── provenance.json                 # parameters, versions, reference hashes
+├── provenance.json                    # reference hashes, tools, parameters, status
 ├── config_snapshot.json
 └── samples/<sample_id>/
     ├── raw_lengths.tsv
     ├── trimmed_lengths.tsv
     ├── trimmed.fastq.gz
-    ├── mapped/                      # collapsed FASTA and genome ARF
-    ├── quantifier/                  # miRDeep2 reports and alignments
-    └── logs/                        # Cutadapt, mapper, quantifier logs
+    ├── mapped/
+    ├── quantifier/
+    ├── logs/
+    └── fastqc/                        # when --fastqc was enabled
 ```
 
-The pipeline automatically verifies count conservation before marking `provenance.json` as `COMPLETED`.
+The run is marked `COMPLETED` only after checks of the matrix and conservation of collapsed-read counts pass. A failed run leaves diagnostic files and is not marked complete. For Nextflow, the above directory is published under `<outdir>/results/`.
 
-## Input files and sample IDs
+The raw integer counts are suitable inputs for downstream statistical analysis after appropriate sample QC and modelling, **not** a normalized expression matrix. Different aligners, annotation releases or ambiguity policies may produce different counts.
 
-With the default `--fastq-pattern auto`, the program detects files ending in `.fastq.gz`, `.fq.gz`, `.fastq`, or `.fq`. When Illumina filenames contain `_R1_001`, it selects **R1** and does not count R2. For example:
-
-```text
-sampleA_L001_R1_001.fastq.gz
-sampleA_L001_R2_001.fastq.gz
-sampleB_L001_R1_001.fastq.gz
-sampleB_L001_R2_001.fastq.gz
-```
-
-would produce sample columns `sampleA` and `sampleB`. If multiple R1 lanes are present for a sample (for example `sampleA_L001_R1_001.fastq.gz` and `sampleA_L002_R1_001.fastq.gz`), they are merged *without changing the reads* before processing. Separate FASTQs must not be technical replicates or independent biological specimens unless combining them is scientifically intended.
-
-Single-end filenames without read labels, such as `sampleA.fastq.gz`, are also accepted when no R1/R2 mates are present. For other naming schemes, supply a file glob and a regular expression with a named `sample` group:
+## Tests and reproducibility
 
 ```bash
-python3 scripts/pipeline.py plan \
-  --fastq-dir /path/to/fastqs \
-  --fastq-pattern '*_read1.fq.gz' \
-  --sample-regex '^(?P<sample>.+)_read1\.fq\.gz$' \
-  --output /path/to/new_results
+python3 -m unittest discover -s tests -v
+python3 -m compileall -q scripts bin tests
 ```
 
-**Optional** metadata, useful for nonstandard filenames or explicit sample mapping: a tab-separated/CSV file with columns `sample_id` and `fastq_r1`:
+GitHub Actions runs the Python tests and attempts a container build/tool smoke test on pushes and manual dispatch. See [methods](docs/METHODS.md) and [validation](docs/VALIDATION.md) for limitations and acceptance criteria. The exact FASTQ data, miRNA annotation release, genome reference and parameter values must be supplied by each investigator. The Docker image and Nextflow orchestration do not establish numerical equivalence with an external counting service without a reference comparison.
 
-```text
-sample_id    fastq_r1
-subject_001  file_X1_R1.fastq.gz
-subject_002  file_X2_R1.fastq.gz
-```
-
-Use `--metadata /path/to/manifest.tsv` and optionally `--fastq-dir /path/to/fastqs`. Relative paths resolve against `--fastq-dir` if supplied, otherwise against the manifest's folder. Additional columns are ignored. Repeated `sample_id` rows represent multiple R1 lanes for that sample; duplicate file paths are rejected. Data about clinical groups or donors are not needed to quantify reads, and should be managed separately. You can select a subset of sample IDs with `--ids subject_001,subject_002`.
-
-## Editable library parameters
-
-Edit `config/pipeline.json` or override individual parameters at the command line. The distributed adapter and human `species` values are **illustrative defaults**, not applicable to every kit, species or dataset.
-
-| Parameter | CLI override | Meaning |
-|---|---|---|
-| `adapter_3prime` | `--adapter-3prime` | Adapter searched at 3′ end; required |
-| `adapter_5prime` | `--adapter-5prime` | Optional *anchored* 5′ adapter |
-| `randomer_5prime` | `--randomer-5prime` | Fixed random bases removed from 5′, before adapter search |
-| `randomer_3prime` | `--randomer-3prime` | Fixed random bases removed after the 3′ adapter is trimmed |
-| `min_length_nt` | `--min-length` | Minimum insert length after all trimming |
-| `max_length_nt` | `--max-length` | Optional maximum insert length |
-| `species` | `--species` | miRBase-style prefix (e.g. `hsa` or `mmu`) |
-| `threads` | `--threads` | Mapper threads |
-| `quantifier_mismatches` etc. | JSON file | Mature annotation/alignment options |
-
-Example for a library with four random bases at each end (only **if the real library design confirms this**):
-
-```bash
-python3 scripts/pipeline.py run \
-  --fastq-dir /path/to/fastqs --output /path/to/results \
-  --mature /refs/mature.fa --hairpin /refs/hairpin.fa \
-  --bowtie-index /refs/bowtie1_prefix \
-  --adapter-3prime TGGAATTCTCGGGTGCCAAGG \
-  --randomer-5prime 4 --randomer-3prime 4 \
-  --min-length 18 --species hsa
-```
-
-**Not interchangeable with general RNA-seq:** This workflow is designed for **known miRNA quantification in compatible small-RNA libraries**, not mRNA/total RNA or de novo miRNA discovery. UMI deduplication, paired-end assembly, other kit-specific structural steps and isomiR-level inference are **not implemented**. Randomers here are fixed-length bases to be removed, **not** unique molecular identifiers used for deduplication. Consult the library kit protocol and inspect pre-/post-trim lengths before interpreting counts.
-
-## Validation and batch merging
-
-```bash
-python3 scripts/validate_counts.py --output /path/to/new_results
-
-python3 scripts/merge_batches.py \
-  --batch /path/to/first_run \
-  --batch /path/to/second_run \
-  --output /path/to/merged_results
-```
-
-The batch merger requires identical ordered feature IDs in both input matrices and disjoint sample identifiers. It verifies each count value, preserves input source hashes and writes `counts.tsv` plus a provenance manifest. Do not batch-merge independently quantified datasets against incompatible mature/hairpin FASTA references.
-
-To record external file hashes:
-
-```bash
-python3 scripts/record_checksums.py \
-  --file /refs/mature.fa --file /refs/hairpin.fa \
-  --bowtie-index /refs/bowtie1_prefix \
-  --output /path/to/reference_sha256.tsv
-```
-
-GitHub Actions runs **pure-Python unit tests only**. For a formal reproducible release, test a pilot against a frozen environment and exactly identified reference versions. No real FASTQ, phenotype data, genome indexes, nor count matrices are bundled.
-
-### Thesis use
-
-The code provides a general method which can be described in a thesis as *developed and applied* to a particular study. The study-specific sample sources, library settings, and validation results belong in the **thesis methods or its analysis manifest**, not in this reusable repository's default configuration.
+**Verification status:** Python unit and interface tests are available. End-to-end numerical validation of a fresh Nextflow/Docker run with real sequencing data, and a confirmed container build on the target platform, must be reported separately; do not infer either from passing unit tests.

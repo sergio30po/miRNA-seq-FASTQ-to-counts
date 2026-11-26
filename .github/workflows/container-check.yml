@@ -1,0 +1,21 @@
+name: Container build and tool smoke test
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - env/environment.yml
+      - scripts/**
+      - .github/workflows/container-check.yml
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build --pull -t mirna-fastq-counts:ci .
+      - name: Check installed tools
+        run: |
+          docker run --rm --entrypoint /bin/bash mirna-fastq-counts:ci -lc 'set -e; command -v python3; command -v cutadapt; command -v mapper.pl; command -v quantifier.pl; command -v bowtie-build; command -v fastqc; python3 /opt/mirna-pipeline/scripts/pipeline.py --help >/dev/null'

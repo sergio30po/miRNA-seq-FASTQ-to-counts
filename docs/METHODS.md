@@ -29,3 +29,9 @@ The main output `counts.tsv` has rows of mature-sequence-equivalence classes and
 Unit tests cover sample discovery, multi-lane input grouping, configuration overrides, trimming order, matrix integrity, reference caching and numerical conservation with synthetic data. **No complete real-data end-to-end test of the new generic interface has been reported.** Tool versions in `env/environment.yml` are not yet a pinned reproducibility lockfile. No Nextflow process graph or Docker image has been validated. The pipeline does not infer library chemistry, orient R2, remove PCR duplicates using UMIs, count all small-RNA biotypes, or perform differential expression.
 
 Appropriate use requires the analyst to validate read orientation, adapter sequences, randomer/UMI architecture, miRNA reference releases, genome compatibility and potential multi-mapping assumptions for each sequencing protocol. Count matrices made under different policies cannot automatically be assumed directly comparable.
+
+## Containerized execution
+
+The Docker image installs the dependencies from `env/environment.yml` and runs the same Python code as the native workflow. The host-side launcher binds FASTQ, annotation FASTA and genome FASTA/index read-only, uses a persistent directory for verified Bowtie1 indices, and fails when the requested output already exists. The optional Nextflow profile stages the input reads, scripts and references into one isolated process and publishes a complete results folder. Neither interface silently changes the count policy described above.
+
+The YAML specification and Docker base image tag must be locked to a resolved package manifest and immutable image digest before claiming byte-for-byte reproducibility across platforms. The first independent end-to-end run with Docker/Nextflow is still subject to the acceptance tests in `docs/VALIDATION.md`.
