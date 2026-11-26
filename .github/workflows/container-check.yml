@@ -34,6 +34,7 @@ jobs:
             --hairpin "$PWD/tests/fixtures/refs/hairpin.fa" \
             --genome_fasta "$PWD/tests/fixtures/refs/genome.fa" \
             --outdir "$PWD/nf-ci-output" \
+            --threads 2 \
             -stub-run
           test -s nf-ci-output/results/STUB_RUN.txt
           grep -q '^STUB RUN ONLY' nf-ci-output/results/STUB_RUN.txt
