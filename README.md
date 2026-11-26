@@ -120,6 +120,6 @@ python3 -m unittest discover -s tests -v
 python3 -m compileall -q scripts bin tests
 ```
 
-GitHub Actions runs the Python tests and attempts a container build/tool smoke test on pushes and manual dispatch. See [methods](docs/METHODS.md) and [validation](docs/VALIDATION.md) for limitations and acceptance criteria. The exact FASTQ data, miRNA annotation release, genome reference and parameter values must be supplied by each investigator. The Docker image and Nextflow orchestration do not establish numerical equivalence with an external counting service without a reference comparison.
+GitHub Actions runs the Python tests, attempts a container build/tool smoke test, and checks Nextflow file staging in explicit `-stub-run` mode with synthetic fixtures (no counts are generated). See [methods](docs/METHODS.md) and [validation](docs/VALIDATION.md) for limitations and acceptance criteria. The exact FASTQ data, miRNA annotation release, genome reference and parameter values must be supplied by each investigator. The Docker image and Nextflow orchestration do not establish numerical equivalence with an external counting service without a reference comparison.
 
 **Verification status:** Python unit and interface tests are available. End-to-end numerical validation of a fresh Nextflow/Docker run with real sequencing data, and a confirmed container build on the target platform, must be reported separately; do not infer either from passing unit tests.

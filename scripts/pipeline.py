@@ -387,6 +387,12 @@ def run_pipeline(args: argparse.Namespace) -> None:
                    "manifest": sha256_file(args.output / "sample_manifest.tsv"),
                    "config": sha256_file(args.config.resolve())},
         "tools": versions,
+        "source_sha256": {
+            "pipeline.py": sha256_file(Path(__file__).resolve()),
+            "count_mature.py": sha256_file(Path(__file__).resolve().with_name("count_mature.py")),
+            "reference_index.py": sha256_file(Path(__file__).resolve().with_name("reference_index.py")),
+            "inputs.py": sha256_file(Path(__file__).resolve().with_name("inputs.py")),
+        },
         "samples": [{"sample_id": s["ID"], "fastq_r1": list(map(str, s["raw_files"]))}
                     for s in samples],
         "reference": reference_manifest or {

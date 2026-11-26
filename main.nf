@@ -52,6 +52,12 @@ process QUANTIFY_MIRNAS {
         --reference-cache bowtie_cache \\
         ${ref_arg} ${flags.join(' ')}
     """
+
+    stub:
+    """
+    mkdir -p results
+    printf 'STUB RUN ONLY - NO BIOLOGICAL COUNTS\n' > results/STUB_RUN.txt
+    """
 }
 
 workflow {

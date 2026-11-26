@@ -11,7 +11,7 @@ These unit tests exercise data-independent configuration, file discovery, sample
 
 ## Container verification
 
-The GitHub Actions workflow `container-check.yml` builds the Docker image and checks that `python3`, `cutadapt`, `mapper.pl`, `quantifier.pl`, `bowtie-build` and `fastqc` are callable. A container smoke test verifies installation, **not** analytical accuracy.
+The GitHub Actions workflow `container-check.yml` builds the Docker image and checks that `python3`, `cutadapt`, `mapper.pl`, `quantifier.pl`, `bowtie-build` and `fastqc` are callable. The same CI job also tests Nextflow staging in `-stub-run` mode with entirely synthetic FASTQ/FASTA fixtures. These checks verify installation and workflow wiring, **not** analytical accuracy or real quantification.
 
 To run locally after cloning:
 

@@ -46,3 +46,6 @@ __pycache__/
 local_env.explicit.txt
 conda-list*.txt
 !metadata/example_metadata.tsv
+# Synthetic test-only reads and reference inputs, not biological data.
+!tests/fixtures/reads/*.fastq
+!tests/fixtures/refs/*.fa

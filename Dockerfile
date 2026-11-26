@@ -8,6 +8,10 @@ RUN micromamba create --yes --file /tmp/environment.yml \
 
 COPY --chown=$MAMBA_USER:$MAMBA_USER scripts/ /opt/mirna-pipeline/scripts/
 ENV PATH="/opt/conda/envs/mirna-fastq-counts/bin:${PATH}"
+# Existing mount parents make file bind mounts predictable across Docker runtimes.
+USER root
+RUN mkdir -p /refs /config /inputs /outputs /cache /bowtie-index /manifest
+USER $MAMBA_USER
 WORKDIR /opt/mirna-pipeline
 ENTRYPOINT []
 CMD ["python3", "/opt/mirna-pipeline/scripts/pipeline.py", "--help"]

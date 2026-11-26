@@ -7,6 +7,9 @@ on:
       - .dockerignore
       - env/environment.yml
       - scripts/**
+      - main.nf
+      - nextflow.config
+      - tests/fixtures/**
       - .github/workflows/container-check.yml
 jobs:
   docker-smoke:
@@ -15,7 +18,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build Docker image
-        run: docker build --pull -t mirna-fastq-counts:ci .
+        run: docker build --pull -t mirna-fastq-counts:ci -t mirna-fastq-counts:local .
       - name: Check installed tools
         run: |
-          docker run --rm --entrypoint /bin/bash mirna-fastq-counts:ci -lc 'set -e; command -v python3; command -v cutadapt; command -v mapper.pl; command -v quantifier.pl; command -v bowtie-build; command -v fastqc; python3 /opt/mirna-pipeline/scripts/pipeline.py --help >/dev/null'
+          docker run --rm --entrypoint /bin/bash mirna-fastq-counts:ci -c 'set -e; command -v python3; command -v cutadapt; command -v mapper.pl; command -v quantifier.pl; command -v bowtie-build; command -v fastqc; python3 /opt/mirna-pipeline/scripts/pipeline.py --help >/dev/null'
+      - name: Install Nextflow
+        uses: nf-core/setup-nextflow@v2
+        with:
+          version: '25.10.2'
+      - name: Nextflow workflow staging smoke test (no quantification)
+        run: |
+          nextflow run main.nf -profile docker \
+            --fastq_dir "$PWD/tests/fixtures/reads" \
+            --mature "$PWD/tests/fixtures/refs/mature.fa" \
+            --hairpin "$PWD/tests/fixtures/refs/hairpin.fa" \
+            --genome_fasta "$PWD/tests/fixtures/refs/genome.fa" \
+            --outdir "$PWD/nf-ci-output" \
+            -stub-run
+          test -s nf-ci-output/results/STUB_RUN.txt
+          grep -q '^STUB RUN ONLY' nf-ci-output/results/STUB_RUN.txt
