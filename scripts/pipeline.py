@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""FASTQ R1 -> miRDeep2 known-miRNA raw counts for caudate and hippocampus.
+"""Configurable small-RNA FASTQ R1 -> known mature-miRNA integer counts.
 
-Requires external cutadapt, mapper.pl, quantifier.pl, Bowtie1 index and miRBase
-references. Never changes source FASTQs or original count matrices.
+Requires Cutadapt, miRDeep2, Bowtie1 genome index, and matched mature/hairpin
+references. Does not modify input FASTQ or previously generated results.
 """
 from __future__ import annotations
 
@@ -20,71 +20,43 @@ import sys
 import tempfile
 from collections import Counter
 from count_mature import count_sample, mature_features, write_features, write_count_qc, write_ambiguities
+from inputs import DEFAULT_SAMPLE_REGEX, discover_samples, manifest_samples
 from reference_index import prepare_index, index_parts, digest_file
 from datetime import datetime, timezone
 from pathlib import Path
 
 LOGGER = logging.getLogger("mirna_pipeline")
-REGIONS = ("caudado", "hipocampo")
-REQUIRED_META = {"ID", "Sample", "Caudado", "Hipocampo", "FASTQ_R1_caudado", "FASTQ_R1_hipocampo"}
-SUFFIX_RE = re.compile(r"^.+_L\d{3}_R1_\d{3}\.fastq\.gz$")
+def load_samples(args: argparse.Namespace, selected_ids: set[str] | None) -> list[dict]:
+    manifest = getattr(args, "metadata", None)
+    fastq_dir = getattr(args, "fastq_dir", None)
+    if manifest is not None:
+        return manifest_samples(manifest, fastq_dir, selected_ids)
+    if fastq_dir is None:
+        raise ValueError("Indica --fastq-dir o --metadata con sample_id y fastq_r1")
+    return discover_samples(
+        fastq_dir,
+        getattr(args, "fastq_pattern", "auto"),
+        getattr(args, "sample_regex", DEFAULT_SAMPLE_REGEX),
+        selected_ids,
+    )
 
 
-def read_table(path: Path) -> list[dict[str, str]]:
-    if not path.is_file():
-        raise FileNotFoundError(f"Falta el fichero: {path}")
-    with path.open(newline="", encoding="utf-8-sig") as stream:
-        first = stream.readline()
-        stream.seek(0)
-        reader = csv.DictReader(stream, delimiter="\t" if "\t" in first else ",")
-        if not reader.fieldnames:
-            raise ValueError(f"Tabla sin cabecera: {path}")
-        return [{k: (v or "").strip() for k, v in row.items()} for row in reader]
+def _open_fastq(path: Path, mode: str):
+    return gzip.open(path, mode) if path.name.endswith(".gz") else path.open(mode)
 
 
-def load_manifest(path: Path, region: str, raw_dir: Path,
-                  selected_ids: set[str] | None = None) -> list[dict]:
-    if region not in REGIONS:
-        raise ValueError(f"Región no reconocida: {region}")
-    records = read_table(path)
-    if not records or not REQUIRED_META.issubset(records[0]):
-        raise ValueError(f"El metadato debe incluir: {', '.join(sorted(REQUIRED_META))}")
-    seen = set()
-    samples = []
-    for record in records:
-        study_id = record["ID"]
-        if not re.fullmatch(r"[ABC]\d+", study_id):
-            raise ValueError(f"ID de estudio no válido: {study_id!r}")
-        if study_id in seen:
-            raise ValueError(f"ID duplicado en metadato maestro: {study_id}")
-        seen.add(study_id)
-        # En modo piloto no exigir FASTQ de la cohorte completa.
-        if selected_ids is not None and study_id not in selected_ids:
-            continue
-        available = record["Caudado" if region == "caudado" else "Hipocampo"].upper()
-        if available not in ("SI", "NO"):
-            raise ValueError(f"Disponibilidad no reconocida ({study_id}, {region}): {available}")
-        filename = record["FASTQ_R1_caudado" if region == "caudado" else "FASTQ_R1_hipocampo"]
-        if available == "NO":
-            if filename:
-                raise ValueError(f"{study_id}: FASTQ indicado pese a {region}=NO")
-            continue
-        if not filename or not SUFFIX_RE.fullmatch(filename) or Path(filename).name != filename:
-            raise ValueError(f"Nombre R1 inválido para {study_id}: {filename!r}")
-        path = raw_dir / filename
-        if not path.is_file():
-            raise FileNotFoundError(f"FASTQ ausente para {study_id}: {path}")
-        samples.append({"ID": study_id, "Sample": record["Sample"], "region": region,
-                        "raw": path.resolve(), "filename": filename})
-    if selected_ids is not None:
-        missing = selected_ids - {sample["ID"] for sample in samples}
-        if missing:
-            raise ValueError(f"IDs solicitados sin FASTQ disponible en {region}: {sorted(missing)}")
-    if not samples:
-        raise ValueError(f"No hay muestras disponibles para {region}")
-    if len({s['filename'] for s in samples}) != len(samples):
-        raise ValueError("Hay FASTQ repetidos en el metadato")
-    return samples
+def prepare_sample_fastq(files: tuple[Path, ...], base: Path) -> Path:
+    """Return single input or merge multiple lanes without losing any records."""
+    if len(files) == 1:
+        return files[0]
+    combined = base / "merged_raw.fastq.gz"
+    if combined.exists():
+        raise FileExistsError(f"FASTQ intermedio existente: {combined}")
+    with gzip.open(combined, "wb") as dest:
+        for path in files:
+            with _open_fastq(path, "rb") as source:
+                shutil.copyfileobj(source, dest)
+    return combined
 
 
 def validate_index(prefix: Path) -> None:
@@ -123,15 +95,21 @@ def run_cmd(command: list[str], log: Path, cwd: Path | None = None) -> None:
 
 def profile_lengths(path: Path, output: Path) -> dict[int, int]:
     counts: Counter[int] = Counter()
-    n = -1
-    with gzip.open(path, "rt", encoding="ascii") as inp:
-        for n, line in enumerate(inp):
-            if n % 4 == 1:
-                counts[len(line.rstrip("\r\n"))] += 1
-        if (n + 1) % 4 != 0:
-            raise ValueError(f"FASTQ truncado (líneas incompletas): {path}")
-        if n < 0:
-            raise ValueError(f"FASTQ vacío: {path}")
+    with _open_fastq(path, "rt") as stream:
+        while True:
+            header = stream.readline()
+            if not header:
+                break
+            sequence = stream.readline()
+            separator = stream.readline()
+            quality = stream.readline()
+            if (not sequence or not separator or not quality or
+                    not header.startswith("@") or not separator.startswith("+") or
+                    len(sequence.rstrip("\r\n")) != len(quality.rstrip("\r\n"))):
+                raise ValueError(f"Registro FASTQ inválido o truncado: {path}")
+            counts[len(sequence.rstrip("\r\n"))] += 1
+    if not counts:
+        raise ValueError(f"FASTQ vacío: {path}")
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", newline="", encoding="utf-8") as outf:
         writer = csv.writer(outf, delimiter="\t")
@@ -148,6 +126,9 @@ def trim_sample(raw: Path, output: Path, base: Path, config: dict) -> None:
     in a separate, subsequent pass before filtering on insert length.
     """
     adapter = config["adapter_3prime"]
+    adapter_5prime = config.get("adapter_5prime", "")
+    if adapter_5prime and not re.fullmatch(r"[ACGT]+", adapter_5prime):
+        raise ValueError("Adaptador 5-prime no válido")
     if not re.fullmatch(r"[ACGT]+", adapter):
         raise ValueError("Adaptador no válido")
     if config["randomer_5prime"] < 0 or config["randomer_3prime"] < 0:
@@ -162,6 +143,8 @@ def trim_sample(raw: Path, output: Path, base: Path, config: dict) -> None:
         stage1 = ["cutadapt"]
         if config["randomer_5prime"] > 0:
             stage1.extend(["-u", str(config["randomer_5prime"])])
+        if adapter_5prime:
+            stage1.extend(["-g", "^" + adapter_5prime])
         stage1.extend(["-a", adapter])
         if not remove_3prime:
             # A single pass is sufficient if no 3' randomer remains.
@@ -304,9 +287,44 @@ def write_matrix(per_sample: dict[str, dict[str, int]], output: Path, known: set
             writer.writerow([mirna, *(per_sample[s].get(mirna, 0) for s in samples)])
 
 
-def load_config(path: Path, region: str) -> dict:
+def load_config(path: Path, args: argparse.Namespace | None = None) -> dict:
     raw = json.loads(path.read_text(encoding="utf-8"))
-    config = {**raw["shared"], **raw.get("regions", {}).get(region, {})}
+    if not isinstance(raw, dict) or "adapter_3prime" not in raw:
+        raise ValueError("Se requiere configuración plana con adapter_3prime")
+    config = dict(raw)
+    options = {
+        "adapter_3prime": "adapter_3prime",
+        "adapter_5prime": "adapter_5prime",
+        "randomer_5prime": "randomer_5prime",
+        "randomer_3prime": "randomer_3prime",
+        "min_length": "min_length_nt",
+        "max_length": "max_length_nt",
+        "species": "species",
+        "threads": "threads",
+    }
+    if args:
+        for key, config_key in options.items():
+            value = getattr(args, key, None)
+            if value is not None:
+                config[config_key] = value
+    for key in ("randomer_5prime", "randomer_3prime", "min_length_nt", "threads"):
+        if not isinstance(config.get(key), int) or isinstance(config[key], bool):
+            raise ValueError(f"Parámetro entero obligatorio: {key}")
+    if (config["randomer_5prime"] < 0 or config["randomer_3prime"] < 0 or
+            config["min_length_nt"] < 1 or config["threads"] < 1):
+        raise ValueError("Randomers, longitud mínima o threads fuera de rango")
+    max_length = config.get("max_length_nt")
+    if max_length is not None and (not isinstance(max_length, int) or
+                                   max_length < config["min_length_nt"]):
+        raise ValueError("Longitud máxima inválida")
+    if not config.get("species") or not isinstance(config["species"], str):
+        raise ValueError("Especifica un código de especie miRBase (p. ej., hsa)")
+    for key in ("adapter_3prime", "adapter_5prime"):
+        sequence = config.get(key, "")
+        if not isinstance(sequence, str) or (key == "adapter_3prime" and not sequence):
+            raise ValueError(f"Adaptador no válido: {key}")
+        if sequence and not re.fullmatch(r"[ACGT]+", sequence):
+            raise ValueError(f"Adaptador no válido: {key}")
     return config
 
 
@@ -319,48 +337,60 @@ def sha256_file(path: Path) -> str:
 
 
 def run_pipeline(args: argparse.Namespace) -> None:
-    config = load_config(args.config, args.region)
+    config = load_config(args.config, args)
     selected = {item.strip() for item in args.ids.split(",") if item.strip()} if args.ids else None
-    samples = load_manifest(args.metadata, args.region, args.raw_dir.resolve(), selected_ids=selected)
+    samples = load_samples(args, selected)
     if args.output.exists():
         raise FileExistsError(f"Destino existente; no sobrescribir: {args.output}")
-    LOGGER.info("Muestras seleccionadas: %s", ", ".join(s["ID"] for s in samples))
-    for s in samples:
-        LOGGER.info("%s -> %s", s["ID"], s["raw"])
+    LOGGER.info("Muestras detectadas: %s", ", ".join(s["ID"] for s in samples))
+    for sample in samples:
+        LOGGER.info("%s: %s", sample["ID"], ", ".join(str(p) for p in sample["raw_files"]))
     if args.command == "plan":
         return
+    if args.mature is None or args.hairpin is None:
+        raise ValueError("Las referencias --mature y --hairpin son obligatorias")
     mature = args.mature.resolve()
     hairpin = args.hairpin.resolve()
+    for path in (mature, hairpin):
+        if not path.is_file():
+            raise FileNotFoundError(f"Referencia ausente: {path}")
     reference_manifest = None
     if args.genome_fasta is not None:
         index, reference_manifest = prepare_index(
             args.genome_fasta, args.reference_cache, args.genome_assembly)
-        LOGGER.info("Bowtie1 index preparado o recuperado: %s", index)
+        LOGGER.info("Índice Bowtie1 disponible: %s", index)
     else:
+        if args.bowtie_index is None:
+            raise ValueError("Especifica --genome-fasta o --bowtie-index")
         index = args.bowtie_index.resolve()
-    for path in (mature, hairpin):
-        if not path.is_file():
-            raise FileNotFoundError(f"Referencia ausente: {path}")
     validate_index(index)
     commands = ["cutadapt", "mapper.pl", "quantifier.pl"]
     if args.fastqc:
         commands.append("fastqc")
     versions = require_tools(commands)
-    # Preflight complete before writing anything.
     args.output.mkdir(parents=True)
-    shutil.copy2(args.metadata.resolve(), args.output / "metadata_snapshot.tsv")
     shutil.copy2(args.config.resolve(), args.output / "config_snapshot.json")
+    if args.metadata is not None:
+        shutil.copy2(args.metadata.resolve(), args.output / "metadata_snapshot.tsv")
+    with (args.output / "sample_manifest.tsv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer.writerow(["sample_id", "fastq_r1", "sha256"])
+        for sample in samples:
+            for path in sample["raw_files"]:
+                writer.writerow([sample["ID"], str(path), sha256_file(path)])
     (args.output / "provenance.json").write_text(json.dumps({
         "date_utc": datetime.now(timezone.utc).isoformat(),
-        "region": args.region, "config": config, "metadata": str(args.metadata.resolve()),
+        "config": config,
+        "input_mode": "manifest" if args.metadata is not None else "discovery",
         "mature": str(mature), "hairpin": str(hairpin), "bowtie1_prefix": str(index),
         "sha256": {"mature": sha256_file(mature), "hairpin": sha256_file(hairpin),
-                   "metadata": sha256_file(args.metadata.resolve()),
+                   "manifest": sha256_file(args.output / "sample_manifest.tsv"),
                    "config": sha256_file(args.config.resolve())},
-        "tools": versions, "samples": [{k: str(v) for k, v in s.items()} for s in samples],
+        "tools": versions,
+        "samples": [{"sample_id": s["ID"], "fastq_r1": list(map(str, s["raw_files"]))}
+                    for s in samples],
         "reference": reference_manifest or {
-            "source": "existing_index",
-            "assembly_label": args.genome_assembly,
+            "source": "existing_index", "assembly_label": args.genome_assembly,
             "assembly_unverified": True,
             "index_sha256": {p.name: digest_file(p) for p in index_parts(index)},
         },
@@ -370,21 +400,24 @@ def run_pipeline(args: argparse.Namespace) -> None:
     counts = {}
     metrics = {}
     ambiguous_details = {}
-    for s in samples:
-        sample_id = s["ID"]
+    for number, sample in enumerate(samples, 1):
+        sample_id = sample["ID"]
         base = args.output / "samples" / sample_id
         base.mkdir(parents=True)
-        LOGGER.info("[%s/%s] %s", args.region, len(samples), sample_id)
-        profile_lengths(s["raw"], base / "raw_lengths.tsv")
+        LOGGER.info("[%d/%d] %s", number, len(samples), sample_id)
+        raw = prepare_sample_fastq(sample["raw_files"], base)
+        profile_lengths(raw, base / "raw_lengths.tsv")
         if args.fastqc:
             qcdir = base / "fastqc"
             qcdir.mkdir()
-            run_cmd(["fastqc", "--outdir", str(qcdir), str(s["raw"])], base / "logs" / "fastqc_raw.log")
+            run_cmd(["fastqc", "--outdir", str(qcdir), str(raw)],
+                    base / "logs" / "fastqc_raw.log")
         trimmed = base / "trimmed.fastq.gz"
-        trim_sample(s["raw"], trimmed, base, config)
+        trim_sample(raw, trimmed, base, config)
         profile_lengths(trimmed, base / "trimmed_lengths.tsv")
         if args.fastqc:
-            run_cmd(["fastqc", "--outdir", str(qcdir), str(trimmed)], base / "logs" / "fastqc_trimmed.log")
+            run_cmd(["fastqc", "--outdir", str(qcdir), str(trimmed)],
+                    base / "logs" / "fastqc_trimmed.log")
         collapsed = run_mapper(trimmed, base, config, index)
         run_quantifier(collapsed, base, config, mature, hairpin)
         ambiguous_details[sample_id] = Counter()
@@ -393,53 +426,75 @@ def run_pipeline(args: argparse.Namespace) -> None:
             upstream=config.get("mature_upstream_nt", 2),
             downstream=config.get("mature_downstream_nt", 5),
             ambiguous_details=ambiguous_details[sample_id])
-        LOGGER.info("%s: %d lecturas asignadas de %d (%.2f%%); ambiguas %d",
+        LOGGER.info("%s: %d lecturas asignadas de %d; ambiguas %d",
                     sample_id, metrics[sample_id]["reads_assigned_unambiguously"],
-                    metrics[sample_id]["collapsed_total_reads"],
-                    100 * metrics[sample_id]["reads_assigned_unambiguously"] /
                     metrics[sample_id]["collapsed_total_reads"],
                     metrics[sample_id]["reads_ambiguous_different_mature"])
     known = set(feature_info)
-    write_matrix(counts, args.output / f"counts_{args.region}.tsv", known)
+    write_matrix(counts, args.output / "counts.tsv", known)
     write_features(feature_info, args.output / "miRNA_features.tsv")
-    write_count_qc(metrics, args.output / f"quantification_qc_{args.region}.tsv")
-    write_ambiguities(ambiguous_details, args.output / f"ambiguous_mature_assignments_{args.region}.tsv")
+    write_count_qc(metrics, args.output / "quantification_qc.tsv")
+    write_ambiguities(ambiguous_details, args.output / "ambiguous_mature_assignments.tsv")
+    from validate_counts import validate
+    validate(args.output)
     provenance = args.output / "provenance.json"
     record = json.loads(provenance.read_text(encoding="utf-8"))
-    record.update({"status": "COMPLETED", "miRNA_features": len(known), "sample_columns": len(counts),
-                   "count_policy": "mature_reference_sequence_equivalence_class; one_count_per_collapsed_read; multiple_distinct_classes_unassigned",
-                   "quantification_qc": str(args.output / f"quantification_qc_{args.region}.tsv")})
+    record.update({
+        "status": "COMPLETED", "validated_counts": True,
+        "miRNA_features": len(known), "sample_columns": len(counts),
+        "count_policy": "mature_reference_sequence_equivalence_class; one_count_per_collapsed_read; multiple_distinct_classes_unassigned",
+        "quantification_qc": str(args.output / "quantification_qc.tsv"),
+        "counts_sha256": sha256_file(args.output / "counts.tsv"),
+    })
     provenance.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-    LOGGER.info("Matriz generada: %s", args.output / f"counts_{args.region}.tsv")
+    LOGGER.info("Matriz validada: %s", args.output / "counts.tsv")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["plan", "run"], help="plan valida nombres; run ejecuta")
-    parser.add_argument("--region", required=True, choices=REGIONS)
-    parser.add_argument("--metadata", type=Path, required=True, help="Metadata_comun exportado como TSV/CSV")
-    parser.add_argument("--raw-dir", type=Path, required=True, help="Directorio local de FASTQ de la región")
-    parser.add_argument("--output", type=Path, required=True, help="Directorio NUEVO, no existente")
+    parser.add_argument("command", choices=["plan", "run"],
+                        help="plan valida muestras sin alterar archivos; run ejecuta")
+    parser.add_argument("--fastq-dir", type=Path,
+                        help="Directorio con FASTQ de R1; no requiere metadatos")
+    parser.add_argument("--fastq-pattern", default="auto",
+                        help="Patrón glob de entrada (opcional ** para subdirectorios)")
+    parser.add_argument("--sample-regex", default=DEFAULT_SAMPLE_REGEX,
+                        help="Regex completa con grupo (?P<sample>...) para IDs")
+    parser.add_argument("--metadata", type=Path,
+                        help="Manifiesto OPCIONAL con columnas sample_id y fastq_r1")
+    parser.add_argument("--output", type=Path, required=True,
+                        help="Directorio de resultados NUEVO, no existente")
     parser.add_argument("--config", type=Path, default=Path("config/pipeline.json"))
-    parser.add_argument("--ids", type=str, default="", help="ID piloto: A1 o A1,B2")
-    parser.add_argument("--mature", type=Path, default=Path("../references/mature.fa"))
-    parser.add_argument("--hairpin", type=Path, default=Path("../references/hairpin.fa"))
+    parser.add_argument("--ids", default="", help="Selección opcional: muestra1,muestra2")
+    parser.add_argument("--mature", type=Path, help="FASTA de miRNAs maduros")
+    parser.add_argument("--hairpin", type=Path, help="FASTA de precursores miRNA")
     ref = parser.add_mutually_exclusive_group()
-    ref.add_argument("--bowtie-index", type=Path, default=Path("../references/hg38_index"),
-                     help="Prefijo de seis ficheros del índice Bowtie1 existente")
+    ref.add_argument("--bowtie-index", type=Path,
+                     help="Prefijo de los seis archivos de índice Bowtie1")
     ref.add_argument("--genome-fasta", type=Path,
-                     help="FASTA genómico local; crea/reutiliza índice Bowtie1 en caché")
-    parser.add_argument("--genome-assembly", type=str, default="GRCh38",
-                        help="Etiqueta declarada del ensamblaje; no valida identidad")
-    parser.add_argument("--reference-cache", type=Path, default=Path("../reference_cache"),
-                        help="Carpeta persistente para índices Bowtie1, fuera de Git")
-    parser.add_argument("--fastqc", action="store_true", help="FastQC antes/después; no modifica conteos")
+                     help="FASTA genómico para construir/reutilizar índice Bowtie1")
+    parser.add_argument("--genome-assembly", default="unspecified",
+                        help="Etiqueta informativa del genoma; no prueba su identidad")
+    parser.add_argument("--reference-cache", type=Path, default=Path("reference_cache"))
+    parser.add_argument("--adapter-3prime", dest="adapter_3prime")
+    parser.add_argument("--adapter-5prime", dest="adapter_5prime")
+    parser.add_argument("--randomer-5prime", dest="randomer_5prime", type=int)
+    parser.add_argument("--randomer-3prime", dest="randomer_3prime", type=int)
+    parser.add_argument("--min-length", type=int)
+    parser.add_argument("--max-length", type=int)
+    parser.add_argument("--species", help="Prefijo de especie miRBase: hsa, mmu, etc.")
+    parser.add_argument("--threads", type=int)
+    parser.add_argument("--fastqc", action="store_true", help="FastQC antes y después del recorte")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s: %(message)s")
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(levelname)s: %(message)s")
     try:
+        if args.command == "run" and (args.mature is None or args.hairpin is None):
+            raise ValueError("Para ejecutar, indica --mature y --hairpin")
         run_pipeline(args)
-    except (ValueError, FileNotFoundError, FileExistsError, RuntimeError, subprocess.CalledProcessError, OSError) as exc:
+    except (ValueError, NotADirectoryError, FileNotFoundError, FileExistsError,
+            RuntimeError, subprocess.CalledProcessError, OSError) as exc:
         LOGGER.error("Pipeline detenido: %s", exc)
         sys.exit(1)
 

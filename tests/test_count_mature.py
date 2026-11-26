@@ -119,8 +119,8 @@ class FullOrchestrationTests(unittest.TestCase):
             root = Path(temp)
             metadata = root / "metadata.tsv"
             metadata.write_text(
-                "ID\tSample\tCaudado\tHipocampo\tFASTQ_R1_caudado\tFASTQ_R1_hipocampo\n"
-                "A1\tEXAMPLE_001\tSI\tNO\tA1_L001_R1_001.fastq.gz\t\n")
+                "sample_id\tfastq_r1\n"
+                "A1\tA1_L001_R1_001.fastq.gz\n")
             rawdir = root / "raw"
             rawdir.mkdir()
             with gzip.open(rawdir / "A1_L001_R1_001.fastq.gz", "wt") as stream:
@@ -130,14 +130,14 @@ class FullOrchestrationTests(unittest.TestCase):
             hairpin = root / "hairpin.fa"
             hairpin.write_text(">hsa-mir-A\n" + "A"*75 + "\n")
             config = root / "config.json"
-            config.write_text(json.dumps({"shared": {"species": "hsa", "min_length_nt": 18,
-                                                    "mature_upstream_nt": 2, "mature_downstream_nt": 5},
-                                          "regions": {"caudado": {}}}))
+            config.write_text(json.dumps({"adapter_3prime": "ACGT", "randomer_5prime": 0,
+                                         "randomer_3prime": 0, "threads": 2, "species": "hsa", "min_length_nt": 18,
+                                         "mature_upstream_nt": 2, "mature_downstream_nt": 5}))
             dest = root / "results"
             for suffix in (".1", ".2", ".3", ".4", ".rev.1", ".rev.2"):
                 (root / f"idx{suffix}.ebwt").write_bytes(b"synthetic index fixture")
-            args = Namespace(command="run", region="caudado", metadata=metadata,
-                             raw_dir=rawdir, output=dest, config=config, ids="",
+            args = Namespace(command="run", metadata=metadata,
+                             fastq_dir=rawdir, output=dest, config=config, ids="",
                              mature=mature, hairpin=hairpin, bowtie_index=root / "idx",
                              fastqc=False, genome_fasta=None,
                              genome_assembly="TEST", reference_cache=root / "ref_cache")
@@ -169,11 +169,12 @@ class FullOrchestrationTests(unittest.TestCase):
                   patch("pipeline.validate_index"),
                   patch("pipeline.require_tools", return_value={"cutadapt": "mock"})):
                 run_pipeline(args)
-            with (dest / "counts_caudado.tsv").open() as stream:
+            with (dest / "counts.tsv").open() as stream:
                 self.assertEqual(list(csv.reader(stream, delimiter="\t")),
                                  [["miRNA", "A1"], ["hsa-miR-A-5p", "1"]])
             self.assertEqual(json.loads((dest / "provenance.json").read_text())["status"], "COMPLETED")
             self.assertTrue((dest / "metadata_snapshot.tsv").is_file())
+            self.assertTrue((dest / "sample_manifest.tsv").is_file())
             self.assertTrue((dest / "config_snapshot.json").is_file())
             with self.assertRaises(FileExistsError):
                 run_pipeline(args)

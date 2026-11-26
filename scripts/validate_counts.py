@@ -10,10 +10,10 @@ import csv
 from pathlib import Path
 
 
-def validate(output_dir: Path, region: str) -> list[dict]:
-    matrix = output_dir / f"counts_{region}.tsv"
-    qc_path = output_dir / f"quantification_qc_{region}.tsv"
-    ambiguities = output_dir / f"ambiguous_mature_assignments_{region}.tsv"
+def validate(output_dir: Path) -> list[dict]:
+    matrix = output_dir / "counts.tsv"
+    qc_path = output_dir / "quantification_qc.tsv"
+    ambiguities = output_dir / "ambiguous_mature_assignments.tsv"
     for path in (matrix, qc_path, ambiguities):
         if not path.is_file():
             raise FileNotFoundError(f"Falta resultado de cuantificación: {path}")
@@ -85,10 +85,9 @@ def validate(output_dir: Path, region: str) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--region", required=True, choices=["caudado", "hipocampo"])
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    report = validate(args.output, args.region)
+    report = validate(args.output)
     print("sample_id\treads_total\treads_assigned\treads_ambiguous\tambiguous_pct_aligned\tassigned_pct_total")
     for row in report:
         print("\t".join(str(value) for value in row.values()))

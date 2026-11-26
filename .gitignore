@@ -1,4 +1,4 @@
-# Raw FASTQ, references, count matrices and all clinical metadata stay local.
+# Data, generated results and large references are local, not repository inputs.
 data/
 results/
 references/
@@ -24,19 +24,17 @@ outputs/
 *.zip
 *.tsv
 *.csv
-# Exclude unredacted/specific sample tables; keep synthetic example only.
+# Version only the synthetic example manifest, not study manifests.
 metadata/*
 !metadata/example_metadata.tsv
-# Do not publish reports or real count matrices from runs.
-counts_*.tsv
-quantification_qc_*.tsv
-ambiguous_mature_assignments_*.tsv
+counts.tsv
+quantification_qc.tsv
+ambiguous_mature_assignments.tsv
 manifest_provenance.tsv
 miRNA_features.tsv
 provenance.json
 *checksum*.txt
 *sha256sums*.txt
-# Local software environments, build artifacts, and diagnostics.
 .env
 .env.*
 .venv/
@@ -47,3 +45,4 @@ __pycache__/
 .DS_Store
 local_env.explicit.txt
 conda-list*.txt
+!metadata/example_metadata.tsv

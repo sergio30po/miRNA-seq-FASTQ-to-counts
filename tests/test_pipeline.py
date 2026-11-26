@@ -8,59 +8,74 @@ from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from pipeline import load_manifest, parse_counts, profile_lengths, write_matrix, trim_sample, run_mapper, _stage_bowtie_index
+from pipeline import parse_counts, profile_lengths, write_matrix, trim_sample, run_mapper, _stage_bowtie_index, load_config
+from inputs import discover_samples, manifest_samples, DEFAULT_SAMPLE_REGEX
 
 
 class PipelineTests(unittest.TestCase):
-    def test_manifest_two_regions_and_id_names(self):
+    def test_auto_discovery_names_and_lanes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            metadata = root / "metadata.tsv"
-            metadata.write_text("ID\tSample\tCaudado\tHipocampo\tFASTQ_R1_caudado\tFASTQ_R1_hipocampo\n"
-                                "A1\tEXAMPLE_001\tSI\tSI\tA1_L001_R1_001.fastq.gz\tEXAMPLE_001_L005_R1_001.fastq.gz\n"
-                                "C11\tEXAMPLE_002\tNO\tSI\t\tEXAMPLE_002_L005_R1_001.fastq.gz\n")
-            (root / "A1_L001_R1_001.fastq.gz").touch()
-            (root / "EXAMPLE_001_L005_R1_001.fastq.gz").touch()
-            (root / "EXAMPLE_002_L005_R1_001.fastq.gz").touch()
-            c = load_manifest(metadata, "caudado", root)
-            h = load_manifest(metadata, "hipocampo", root)
-            self.assertEqual([x["ID"] for x in c], ["A1"])
-            self.assertEqual([x["ID"] for x in h], ["A1", "C11"])
-            self.assertEqual(h[-1]["Sample"], "EXAMPLE_002")
+            for filename in ("mouse_001_L001_R1_001.fastq.gz",
+                             "mouse_001_L002_R1_001.fastq.gz",
+                             "treated-A_L001_R1_001.fastq.gz"):
+                (root / filename).write_bytes(b"synthetic")
+            samples = discover_samples(root)
+            self.assertEqual([x["ID"] for x in samples], ["mouse_001", "treated-A"])
+            self.assertEqual(len(samples[0]["raw_files"]), 2)
+            single = discover_samples(root, selected_ids={"treated-A"})
+            self.assertEqual(len(single), 1)
+            with self.assertRaisesRegex(ValueError, "sin FASTQ"):
+                discover_samples(root, selected_ids={"missing"})
 
-    def test_single_sample_pilot_does_not_require_full_cohort_fastqs(self):
+    def test_unsupported_pattern_fails_instead_of_silently_ignoring_r2(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            metadata = root / "metadata.tsv"
-            metadata.write_text(
-                "ID\tSample\tCaudado\tHipocampo\tFASTQ_R1_caudado\tFASTQ_R1_hipocampo\n"
-                "A1\tEXAMPLE_001\tSI\tSI\tA1_L001_R1_001.fastq.gz\tEXAMPLE_001_L005_R1_001.fastq.gz\n"
-                "A2\tEXAMPLE_003\tSI\tSI\tA2_L001_R1_001.fastq.gz\tEXAMPLE_003_L005_R1_001.fastq.gz\n"
-            )
-            (root / "A1_L001_R1_001.fastq.gz").touch()
-            pilot = load_manifest(metadata, "caudado", root, selected_ids={"A1"})
-            self.assertEqual([sample["ID"] for sample in pilot], ["A1"])
-            with self.assertRaises(FileNotFoundError):
-                load_manifest(metadata, "caudado", root)
-            with self.assertRaisesRegex(ValueError, "sin FASTQ disponible"):
-                load_manifest(metadata, "caudado", root, selected_ids={"C99"})
+            (root / "r1_L001_R1_001.fastq.gz").write_bytes(b"test")
+            (root / "r1_L001_R2_001.fastq.gz").write_bytes(b"test")
+            automatic = discover_samples(root)
+            self.assertEqual([record["ID"] for record in automatic], ["r1"])
+            with self.assertRaisesRegex(ValueError, "R2"):
+                discover_samples(root, pattern="*.fastq.gz")
+            result = discover_samples(root, pattern="*_R1_*.fastq.gz")
+            self.assertEqual(result[0]["ID"], "r1")
 
-    def test_manifest_blanks_are_preserved_and_no_placeholder_values_used(self):
-        """A synthetic manifest guards against exported blanks becoming numbers."""
-        from pipeline import read_table
+    def test_auto_detects_simple_single_end_fastq(self):
         with tempfile.TemporaryDirectory() as folder:
-            master = Path(folder) / "metadata.tsv"
-            master.write_text(
-                "ID\tSample\tCaudado\tHipocampo\tFASTQ_R1_caudado\tFASTQ_R1_hipocampo\tOnset_age\n"
-                "A1\tEXAMPLE_001\tSI\tNO\tA1_L001_R1_001.fastq.gz\t\t\n"
-                "B1\tEXAMPLE_002\tNO\tSI\t\tB1_L005_R1_001.fastq.gz\t\n",
-                encoding="utf-8",
-            )
-            records = read_table(master)
-            self.assertEqual(len(records), 2)
-            self.assertEqual(records[0]["FASTQ_R1_hipocampo"], "")
-            self.assertEqual(records[1]["FASTQ_R1_caudado"], "")
-            self.assertTrue(all(r["Onset_age"] == "" for r in records))
+            root = Path(folder)
+            (root / "patient-01.fastq").write_bytes(b"test")
+            (root / "patient-02.fq.gz").write_bytes(b"test")
+            samples = discover_samples(root)
+            self.assertEqual([s["ID"] for s in samples], ["patient-01", "patient-02"])
+
+    def test_optional_manifest_generic_and_safety(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "s1_R1.fastq.gz").write_bytes(b"synthetic")
+            manifest = root / "metadata.tsv"
+            manifest.write_text("sample_id\tfastq_r1\tgroup\n"
+                                "s1\ts1_R1.fastq.gz\tcase\n")
+            records = manifest_samples(manifest)
+            self.assertEqual(records[0]["ID"], "s1")
+            self.assertEqual(records[0]["raw_files"][0].name, "s1_R1.fastq.gz")
+            manifest.write_text("sample_id\tfastq_r1\n../evil\ts1_R1.fastq.gz\n")
+            with self.assertRaisesRegex(ValueError, "no seguro"):
+                manifest_samples(manifest)
+
+    def test_flat_config_and_cli_overrides(self):
+        from argparse import Namespace
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            config = {"adapter_3prime": "ACGT", "randomer_5prime": 0,
+                      "randomer_3prime": 0, "min_length_nt": 18,
+                      "threads": 2, "species": "mmu"}
+            path.write_text(json.dumps(config))
+            cfg = load_config(path, Namespace(randomer_5prime=4, min_length=21))
+            self.assertEqual(cfg["randomer_5prime"], 4)
+            self.assertEqual(cfg["min_length_nt"], 21)
+            path.write_text(json.dumps({"shared": config, "regions": {}}))
+            with self.assertRaisesRegex(ValueError, "configuración plana"):
+                load_config(path)
 
     def test_index_alias_preserves_contents_and_avoids_spaces(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -107,6 +122,22 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(commands), 1)
             self.assertTrue(collapsed.is_file())
             self.assertTrue((base / "mapped" / "genome.arf").is_file())
+
+    def test_merging_lanes_preserves_all_reads_and_plain_fastq(self):
+        from pipeline import prepare_sample_fastq
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            gz = root / "lane1.fastq.gz"
+            plain = root / "lane2.fastq"
+            read = "@read\nACGT\n+\nIIII\n"
+            with gzip.open(gz, "wt") as output:
+                output.write(read)
+            plain.write_text(read)
+            result = prepare_sample_fastq((gz, plain), root)
+            self.assertEqual(profile_lengths(result, root / "lengths.tsv"), {4: 2})
+            self.assertEqual(profile_lengths(plain, root / "plain_lengths.tsv"), {4: 1})
+            with self.assertRaises(FileExistsError):
+                prepare_sample_fastq((gz, plain), root)
 
     def test_noninteger_counts_fail(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -156,6 +187,23 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(commands[0][commands[0].index("-m") + 1], "18")
             self.assertIn("--discard-untrimmed", commands[0])
             self.assertEqual(commands[0][commands[0].index("-o") + 1], str(output))
+
+    def test_optional_5prime_adapter_is_configurable(self):
+        config = {"adapter_3prime": "TGGAATTCTCGGGTGCCAAGG", "adapter_5prime": "ACGT",
+                  "randomer_5prime": 0, "randomer_3prime": 0,
+                  "min_length_nt": 18, "max_length_nt": None}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            raw = root / "input.fastq.gz"
+            raw.touch()
+            output = root / "trimmed.fastq.gz"
+            commands = []
+            def fake_run(command, log):
+                commands.append(command)
+                Path(command[command.index("-o") + 1]).touch()
+            with patch("pipeline.run_cmd", side_effect=fake_run):
+                trim_sample(raw, output, root, config)
+            self.assertEqual(commands[0][commands[0].index("-g") + 1], "^ACGT")
 
     def test_cutadapt_correct_order(self):
         config = {"adapter_3prime": "TGGAATTCTCGGGTGCCAAGG", "randomer_5prime": 4,

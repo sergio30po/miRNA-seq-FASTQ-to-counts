@@ -1,23 +1,15 @@
 {
-  "shared": {
-    "adapter_3prime": "TGGAATTCTCGGGTGCCAAGG",
-    "randomer_5prime": 4,
-    "randomer_3prime": 4,
-    "min_length_nt": 18,
-    "max_length_nt": null,
-    "discard_untrimmed": true,
-    "species": "hsa",
-    "quantifier_k": true,
-    "quantifier_mismatches": 1,
-    "threads": 4,
-    "mature_upstream_nt": 2,
-    "mature_downstream_nt": 5
-  },
-  "regions": {
-    "caudado": {},
-    "hipocampo": {
-      "randomer_5prime": 0,
-      "randomer_3prime": 0
-    }
-  }
+  "adapter_3prime": "TGGAATTCTCGGGTGCCAAGG",
+  "adapter_5prime": "",
+  "randomer_5prime": 0,
+  "randomer_3prime": 0,
+  "min_length_nt": 18,
+  "max_length_nt": null,
+  "discard_untrimmed": true,
+  "species": "hsa",
+  "quantifier_k": true,
+  "quantifier_mismatches": 1,
+  "threads": 4,
+  "mature_upstream_nt": 2,
+  "mature_downstream_nt": 5
 }

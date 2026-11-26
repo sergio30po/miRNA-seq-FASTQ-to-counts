@@ -60,15 +60,12 @@ def read_batch(path: Path) -> tuple[str, list[str], list[str], dict[str, list[st
 
 
 def merge_batches(
-    region: str,
     batches: list[Path],
     output: Path,
     expected_samples: int | None = None,
     expected_features: int | None = None,
     sample_order_file: Path | None = None,
 ) -> dict[str, object]:
-    if region not in {"hipocampo", "caudado"}:
-        raise ValueError(f"Región no reconocida: {region}")
     if not batches:
         raise ValueError("Hay que proporcionar al menos una matriz con --batch")
     if output.exists():
@@ -84,7 +81,7 @@ def merge_batches(
     values: dict[str, list[str]] = {}
     source_manifest: dict[str, tuple[str, str, int]] = {}
     for batch in batches:
-        matrix = batch if batch.is_file() else batch / f"counts_{region}.tsv"
+        matrix = batch if batch.is_file() else batch / "counts.tsv"
         name, feature_ids, names, columns = read_batch(matrix)
         if features is None:
             features, source_name = feature_ids, name
@@ -117,7 +114,7 @@ def merge_batches(
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".merge_mirna_", dir=output.parent))
     try:
-        matrix_out = temporary / f"counts_{region}_{len(sample_ids)}.tsv"
+        matrix_out = temporary / "counts.tsv"
         with matrix_out.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
             writer.writerow([source_name, *sample_ids])
@@ -152,16 +149,15 @@ def merge_batches(
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--region", required=True, choices=("caudado", "hipocampo"))
     p.add_argument("--batch", type=Path, action="append", required=True,
-                   help="Carpeta de lote o ruta de counts_<region>.tsv; repetir y respetar orden")
+                   help="Carpeta de lote (counts.tsv) o ruta a una matriz; repetir")
     p.add_argument("--output", type=Path, required=True, help="Carpeta nueva, no existente")
     p.add_argument("--expected-samples", type=int)
     p.add_argument("--expected-features", type=int)
     p.add_argument("--sample-order", type=Path, help="Un ID por línea; opcional")
     args = p.parse_args()
     try:
-        summary = merge_batches(args.region, args.batch, args.output,
+        summary = merge_batches(args.batch, args.output,
                                 args.expected_samples, args.expected_features, args.sample_order)
     except (FileNotFoundError, FileExistsError, ValueError, RuntimeError, OSError) as exc:
         p.exit(1, f"Error: {exc}\n")
