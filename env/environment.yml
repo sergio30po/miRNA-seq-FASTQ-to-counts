@@ -1,0 +1,15 @@
+# Candidate environment specification, not the exact tested WSL2 lockfile.
+# Before publication of a reproducibility claim, archive the original
+# conda list --explicit output and verify an end-to-end pilot on this env.
+name: mirna-fastq-counts
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.11
+  - cutadapt
+  - bowtie=1.*
+  - mirdeep2
+  - viennarna
+  - fastqc

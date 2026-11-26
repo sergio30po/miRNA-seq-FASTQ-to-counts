@@ -1,0 +1,49 @@
+# Raw FASTQ, references, count matrices and all clinical metadata stay local.
+data/
+results/
+references/
+reference_cache/
+outputs/
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.bam
+*.sam
+*.cram
+*.ebwt
+*.ebwtl
+*.fasta
+*.fasta.gz
+*.arf
+*.rds
+*.rdata
+*.xlsx
+*.xls
+*.pdf
+*.zip
+*.tsv
+*.csv
+# Exclude unredacted/specific sample tables; keep synthetic example only.
+metadata/*
+!metadata/example_metadata.tsv
+# Do not publish reports or real count matrices from runs.
+counts_*.tsv
+quantification_qc_*.tsv
+ambiguous_mature_assignments_*.tsv
+manifest_provenance.tsv
+miRNA_features.tsv
+provenance.json
+*checksum*.txt
+*sha256sums*.txt
+# Local software environments, build artifacts, and diagnostics.
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+local_env.explicit.txt
+conda-list*.txt
