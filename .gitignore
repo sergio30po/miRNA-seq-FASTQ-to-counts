@@ -49,3 +49,9 @@ conda-list*.txt
 # Synthetic test-only reads and reference inputs, not biological data.
 !tests/fixtures/reads/*.fastq
 !tests/fixtures/refs/*.fa
+# Nextflow runtime files and intermediate results
+/.nextflow/
+/.nextflow.log*
+/work/
+/nf-results/
+/nf-ci-output/

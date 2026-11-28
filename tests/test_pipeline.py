@@ -109,9 +109,14 @@ class PipelineTests(unittest.TestCase):
             base = root / "sample results with spaces" / "A1"
             commands = []
 
-            def fake_mapper(command, log):
+            def fake_mapper(command, log, cwd=None):
                 commands.append(command)
                 prefix = Path(command[command.index("-p") + 1])
+                self.assertIsNotNone(cwd)
+                self.assertEqual(Path(cwd), prefix.parent)
+                self.assertTrue(Path(cwd).is_dir())
+                self.assertTrue(Path(command[command.index("-s") + 1]).is_absolute())
+                self.assertTrue(Path(command[command.index("-t") + 1]).is_absolute())
                 self.assertNotIn(" ", str(prefix))
                 self.assertEqual(Path(f"{prefix}.1.ebwt").read_text(), "idx")
                 Path(command[command.index("-s") + 1]).write_text(">r\nACGT\n")

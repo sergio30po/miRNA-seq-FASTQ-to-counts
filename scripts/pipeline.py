@@ -198,9 +198,9 @@ def run_mapper(trimmed: Path, base: Path, config: dict, index: Path) -> Path:
             shutil.copyfileobj(fi, fo)
         index_alias = _stage_bowtie_index(index, workdir)
         command = ["mapper.pl", str(fastq), "-e", "-h", "-j", "-l",
-                   str(config["min_length_nt"]), "-m", "-s", str(collapsed),
-                   "-p", str(index_alias), "-t", str(arf), "-o", str(config.get("threads", 4))]
-        run_cmd(command, base / "logs" / "mapper.log")
+                   str(config["min_length_nt"]), "-m", "-s", str(collapsed.resolve()),
+                   "-p", str(index_alias), "-t", str(arf.resolve()), "-o", str(config.get("threads", 4))]
+        run_cmd(command, base / "logs" / "mapper.log", cwd=workdir)
     if any(not f.is_file() or f.stat().st_size == 0 for f in (collapsed, arf)):
         raise RuntimeError("mapper.pl no produjo collapsed.fa / genome.arf con contenido")
     return collapsed
