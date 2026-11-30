@@ -55,3 +55,6 @@ conda-list*.txt
 /work/
 /nf-results/
 /nf-ci-output/
+
+# Synthetic end-to-end test reads
+!tests/fixtures/e2e/reads/synthetic_R1.fastq
