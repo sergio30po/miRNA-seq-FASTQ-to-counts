@@ -26,7 +26,9 @@ def input_file(path: Path, label: str) -> Path:
     return target
 
 
-def build_command(args: argparse.Namespace) -> list[str]:
+def build_command(
+    args: argparse.Namespace, image_id: str | None = None
+) -> list[str]:
     fastq_dir = args.fastq_dir.expanduser().resolve()
     if not fastq_dir.is_dir():
         raise ValueError(f"FASTQ directory does not exist: {fastq_dir}")
@@ -111,7 +113,16 @@ def build_command(args: argparse.Namespace) -> list[str]:
         pipeline_args.append("--fastqc")
     if args.verbose:
         pipeline_args.append("--verbose")
-    return command + [args.image, "python3", "/opt/mirna-pipeline/scripts/pipeline.py", *pipeline_args]
+    pipeline_args += ["--container-reference", args.image]
+    if image_id is not None:
+        pipeline_args += ["--container-image-id", image_id]
+
+    return command + [
+        image_id or args.image,
+        "python3",
+        "/opt/mirna-pipeline/scripts/pipeline.py",
+        *pipeline_args,
+    ]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -150,12 +161,21 @@ def main() -> int:
     try:
         if args.threads < 1:
             raise ValueError("--threads must be a positive integer")
-        cmd = build_command(args)
         if args.dry_run:
-            print(shlex.join(cmd))
+            print(shlex.join(build_command(args)))
             return 0
         if shutil.which("docker") is None:
             raise RuntimeError("Docker is not installed or is not available in PATH")
+
+        image_id = subprocess.check_output(
+            ["docker", "image", "inspect", args.image, "--format", "{{.Id}}"],
+            text=True,
+        ).strip()
+
+        if not image_id.startswith("sha256:"):
+            raise RuntimeError("Could not identify the Docker image")
+
+        cmd = build_command(args, image_id=image_id)
         subprocess.run(cmd, check=True)
         return 0
     except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError, json.JSONDecodeError) as error:

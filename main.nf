@@ -35,6 +35,9 @@ process QUANTIFY_MIRNAS {
     names.each { k, flag ->
       if (params[k] != null) flags << "${flag} ${quote(params[k])}"
     }
+    if (task.container) {
+        flags << "--container-reference ${quote(task.container)}"
+    }
     if (params.fastqc) flags << '--fastqc'
     flags << "--threads ${task.cpus}"
     flags << "--fastq-pattern ${quote(params.fastq_pattern)}"

@@ -92,7 +92,10 @@ done
 
 echo "=== 6. Validacion de procedencia ==="
 
-python3 - "$output" <<'PROVENANCE'
+image_id=$(docker image inspect mirna-fastq-counts:local --format '{{.Id}}')
+
+python3 - "$output" "$image_id" <<'PROVENANCE'
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -116,6 +119,21 @@ for mode in ("docker", "nextflow/results"):
     assert p["status"] == "COMPLETED"
     assert p["validated_counts"] is True
     assert p["tools"] == expected, p["tools"]
+
+    runtime = p["runtime"]
+
+    lock_hash = hashlib.sha256(
+        Path("env/linux-64.explicit.txt").read_bytes()
+    ).hexdigest()
+
+    assert runtime["python_version"] == "3.11.18"
+    assert runtime["dependency_lock_sha256"] == lock_hash
+    assert runtime["container_reference"] == "mirna-fastq-counts:local"
+
+    if mode == "docker":
+        assert runtime["container_image_id"] == sys.argv[2]
+    else:
+        assert runtime["container_image_id"] is None
 
     print(f"{mode}: PROVENANCE PASS")
 PROVENANCE

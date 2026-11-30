@@ -450,6 +450,16 @@ def run_pipeline(args: argparse.Namespace) -> None:
                    "manifest": sha256_file(args.output / "sample_manifest.tsv"),
                    "config": sha256_file(args.config.resolve())},
         "tools": versions,
+        "runtime": {
+            "python_version": sys.version.split()[0],
+            "container_reference": getattr(args, "container_reference", None),
+            "container_image_id": getattr(args, "container_image_id", None),
+            "dependency_lock_sha256": (
+                sha256_file(Path("/tmp/linux-64.explicit.txt"))
+                if Path("/tmp/linux-64.explicit.txt").is_file()
+                else None
+            ),
+        },
         "source_sha256": {
             "pipeline.py": sha256_file(Path(__file__).resolve()),
             "count_mature.py": sha256_file(Path(__file__).resolve().with_name("count_mature.py")),
@@ -554,6 +564,8 @@ def main() -> None:
     parser.add_argument("--species", help="Prefijo de especie miRBase: hsa, mmu, etc.")
     parser.add_argument("--threads", type=int)
     parser.add_argument("--fastqc", action="store_true", help="FastQC antes y después del recorte")
+    parser.add_argument("--container-reference")
+    parser.add_argument("--container-image-id")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
