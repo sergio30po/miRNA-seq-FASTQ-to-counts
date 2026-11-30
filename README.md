@@ -8,13 +8,13 @@ The workflow uses **Cutadapt**, **miRDeep2** (`mapper.pl`, `quantifier.pl`) and 
 
 ## Quick start: Docker
 
-**Prerequisites:** Docker Engine/Desktop (with Linux containers), Python 3 on the host and enough RAM/disk for genome indexing and the input FASTQ files. The container is built locally. No biological data or reference sequences are distributed with the code.
+**Prerequisites:** Docker Engine/Desktop (with Linux containers), Python 3 on the host and enough RAM/disk for genome indexing and the input FASTQ files. The container is built locally using a digest-pinned base image and an explicit lockfile containing 133 resolved packages for Linux amd64. Only synthetic test data are distributed with the repository.
 
 ```bash
 # Run once after cloning the repository
 git clone https://github.com/sergio30po/miRNA-seq-FASTQ-to-counts.git
 cd miRNA-seq-FASTQ-to-counts
-docker build -t mirna-fastq-counts:local .
+docker build --platform linux/amd64 -t mirna-fastq-counts:local .
 ```
 
 Make sure you have your FASTQ directory, a suitable **uncompressed genomic FASTA**, and matching miRNA mature/hairpin FASTA references. Then run:
@@ -55,7 +55,7 @@ For file names not following the standard Illumina `sample_L001_R1_001.fastq.gz`
 
 ## Optional: Nextflow + Docker
 
-Nextflow manages the run and enables `-resume` after interruptions, using the **same Python pipeline inside the same Docker image**. Install Nextflow (Java required), build the image once as shown above, and run from the repository root:
+Nextflow manages the run and enables `-resume` after interruptions, using the **same Python pipeline inside the same Docker image**. Install Nextflow 25.10.2 (validated version; Java required), build the image once as shown above, and run from the repository root:
 
 ```bash
 nextflow run main.nf -profile docker \
@@ -97,7 +97,7 @@ count_results/
 ├── sample_manifest.tsv                # FASTQ paths and SHA256 checksums
 ├── quantification_qc.tsv              # assigned, ambiguous, unassigned counts
 ├── ambiguous_mature_assignments.tsv
-├── provenance.json                    # reference hashes, tools, parameters, status
+├── provenance.json                    # reference hashes, tool builds, runtime identity, parameters, status
 ├── config_snapshot.json
 └── samples/<sample_id>/
     ├── raw_lengths.tsv
@@ -120,6 +120,31 @@ python3 -m unittest discover -s tests -v
 python3 -m compileall -q scripts bin tests
 ```
 
-GitHub Actions runs the Python tests, attempts a container build/tool smoke test, and checks Nextflow file staging in explicit `-stub-run` mode with synthetic fixtures (no counts are generated). See [methods](docs/METHODS.md) and [validation](docs/VALIDATION.md) for limitations and acceptance criteria. The exact FASTQ data, miRNA annotation release, genome reference and parameter values must be supplied by each investigator. The Docker image and Nextflow orchestration do not establish numerical equivalence with an external counting service without a reference comparison.
+GitHub Actions runs unit tests, container builds, Nextflow staging tests
+and complete synthetic end-to-end quantification.
 
-**Verification status:** Python unit and interface tests are available. End-to-end numerical validation of a fresh Nextflow/Docker run with real sequencing data, and a confirmed container build on the target platform, must be reported separately; do not infer either from passing unit tests.
+Functional validation scripts:
+
+- `bash tests/run_e2e.sh`
+- `bash tests/run_e2e_edge_cases.sh`
+
+These tests cover:
+
+- Exact expected mature-miRNA counts.
+- Byte-identical Docker and Nextflow quantification outputs.
+- Fixed randomer trimming (0/0 and 4/4).
+- Multiple samples and sequencing lanes.
+- Automatic R2 exclusion and read-length filtering.
+- Rejection of truncated FASTQ files.
+- Protection against output overwriting.
+- Count conservation and runtime provenance.
+
+The Docker environment is locked through `env/linux-64.explicit.txt`.
+The native and Nextflow Conda routes use `env/environment.yml` and do
+not currently provide the same dependency-locking guarantees.
+
+Synthetic validation establishes software behaviour under the tested
+conditions, not universal analytical validity across library protocols.
+
+See [methods](docs/METHODS.md) and [validation](docs/VALIDATION.md)
+for additional details and acceptance criteria.

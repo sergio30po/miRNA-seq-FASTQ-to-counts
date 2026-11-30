@@ -26,12 +26,50 @@ The main output `counts.tsv` has rows of mature-sequence-equivalence classes and
 
 ## Validation status and limits
 
-Unit tests cover sample discovery, multi-lane input grouping, configuration overrides, trimming order, matrix integrity, reference caching and numerical conservation with synthetic data. **No complete real-data end-to-end test of the new generic interface has been reported.** Tool versions in `env/environment.yml` are not yet a pinned reproducibility lockfile. No Nextflow process graph or Docker image has been validated. The pipeline does not infer library chemistry, orient R2, remove PCR duplicates using UMIs, count all small-RNA biotypes, or perform differential expression.
+The software has undergone unit testing and synthetic end-to-end
+validation using Docker and Nextflow.
 
-Appropriate use requires the analyst to validate read orientation, adapter sequences, randomer/UMI architecture, miRNA reference releases, genome compatibility and potential multi-mapping assumptions for each sequencing protocol. Count matrices made under different policies cannot automatically be assumed directly comparable.
+Functional checks cover fixed randomer trimming, multiple samples,
+multiple sequencing lanes, R2 exclusion, read filtering, invalid FASTQ
+rejection, count conservation and output protection.
+
+Genome index construction, cache reuse and supplied Bowtie1 indices
+have produced identical quantification outputs in local synthetic tests.
+
+The pipeline does not infer library chemistry, assemble paired-end
+reads, perform UMI-aware deduplication, quantify all small-RNA biotypes,
+discover novel miRNAs or perform differential expression.
+
+Appropriate use requires validation of library orientation, adapters,
+randomer architecture, reference releases and genome compatibility.
 
 ## Containerized execution
 
-The Docker image installs the dependencies from `env/environment.yml` and runs the same Python code as the native workflow. The host-side launcher binds FASTQ, annotation FASTA and genome FASTA/index read-only, uses a persistent directory for verified Bowtie1 indices, and fails when the requested output already exists. The optional Nextflow profile stages the input reads, scripts and references into one isolated process and publishes a complete results folder. Neither interface silently changes the count policy described above.
+The validated Docker environment uses Linux amd64, a digest-pinned
+Micromamba base image and 133 resolved packages recorded in
+`env/linux-64.explicit.txt`.
 
-The YAML specification and Docker base image tag must be locked to a resolved package manifest and immutable image digest before claiming byte-for-byte reproducibility across platforms. The first independent end-to-end run with Docker/Nextflow is still subject to the acceptance tests in `docs/VALIDATION.md`.
+Principal software versions:
+
+| Software | Version |
+| --- | --- |
+| Python | 3.11.18 |
+| Cutadapt | 5.2 |
+| Bowtie1 | 1.3.1 |
+| miRDeep2 | 2.0.1.3 |
+| ViennaRNA | 2.8.0 |
+| FastQC | 0.12.1 |
+| Nextflow | 25.10.2 |
+
+The Docker launcher uses read-only input mounts and executes the
+resolved local image ID. Nextflow stages inputs and scripts into one
+cohort-level task and records the container reference.
+
+Runtime provenance includes tool versions and builds, Python version,
+dependency-lock checksum, source-code checksums and, for the direct
+Docker launcher, the resolved local image ID.
+
+For Nextflow, the exact image ID should be recorded separately.
+Reusing a mutable image tag does not establish immutable runtime identity.
+
+The optional Conda environment remains dynamically resolved.
