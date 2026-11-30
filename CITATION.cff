@@ -5,6 +5,7 @@ type: software
 authors:
   - given-names: Sergio
     family-names: Pérez Oliveira
+    affiliation: "Universidad de Oviedo; Instituto de Investigación Sanitaria del Principado de Asturias (ISPA)"
     orcid: "https://orcid.org/0000-0002-3292-0501"
 repository-code: "https://github.com/sergio30po/miRNA-seq-FASTQ-to-counts"
 abstract: "A configurable and reproducible workflow for quantifying known mature microRNAs from small RNA sequencing FASTQ files using Cutadapt, miRDeep2 and Bowtie1, with Docker and Nextflow support."
