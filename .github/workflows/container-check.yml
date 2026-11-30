@@ -5,7 +5,7 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
-      - env/environment.yml
+      - env/**
       - scripts/**
       - bin/**
       - config/**
