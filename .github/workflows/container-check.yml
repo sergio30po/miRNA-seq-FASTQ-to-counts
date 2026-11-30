@@ -10,6 +10,7 @@ on:
       - bin/**
       - config/**
       - tests/run_e2e.sh
+      - tests/run_e2e_edge_cases.sh
       - main.nf
       - nextflow.config
       - tests/fixtures/**
@@ -44,3 +45,6 @@ jobs:
 
       - name: End-to-end quantification test
         run: bash tests/run_e2e.sh
+
+      - name: Extended end-to-end validation
+        run: bash tests/run_e2e_edge_cases.sh
