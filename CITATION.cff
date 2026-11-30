@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it using the metadata below."
+title: "miRNA-seq FASTQ-to-counts"
+type: software
+authors:
+  - given-names: Sergio
+    family-names: Pérez Oliveira
+    orcid: "https://orcid.org/0000-0002-3292-0501"
+repository-code: "https://github.com/sergio30po/miRNA-seq-FASTQ-to-counts"
+abstract: "A configurable and reproducible workflow for quantifying known mature microRNAs from small RNA sequencing FASTQ files using Cutadapt, miRDeep2 and Bowtie1, with Docker and Nextflow support."
+keywords:
+  - miRNA
+  - small RNA sequencing
+  - bioinformatics
+  - reproducibility
+  - Docker
+  - Nextflow
+license: MIT
+version: "1.0.0"
+date-released: "2026-11-30"
