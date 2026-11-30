@@ -67,20 +67,81 @@ def validate_index(prefix: Path) -> None:
         raise FileNotFoundError(f"Índice Bowtie1 incompleto (prefijo): {prefix}")
 
 
+def conda_package_version(executable: Path, package: str) -> str | None:
+    """Identify the package owning an executable in a Conda environment."""
+    prefix = executable.absolute().parent.parent
+    relative = executable.absolute().relative_to(prefix).as_posix()
+    metadata = prefix / "conda-meta"
+
+    for path in sorted(metadata.glob(f"{package}-*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+
+        if record.get("name") != package:
+            continue
+
+        if relative not in record.get("files", []):
+            continue
+
+        version = record.get("version")
+        build = record.get("build")
+
+        if version and build:
+            return f"{package} {version} ({build})"
+
+    return None
+
+
 def require_tools(executables: list[str]) -> dict[str, str]:
+    packages = {
+        "cutadapt": "cutadapt",
+        "mapper.pl": "mirdeep2",
+        "quantifier.pl": "mirdeep2",
+        "bowtie": "bowtie",
+        "bowtie-build": "bowtie",
+        "fastqc": "fastqc",
+    }
+
+    version_commands = {
+        "cutadapt", "bowtie", "bowtie-build", "fastqc"
+    }
+
     versions = {}
+
     for command in executables:
-        if not shutil.which(command):
+        executable = shutil.which(command)
+
+        if not executable:
             raise RuntimeError(f"Programa no encontrado en PATH: {command}")
-        # Version flags differ; version detection is descriptive, not a blocker.
-        attempts = ["--version"] if command == "cutadapt" else ["-h"]
-        for flag in attempts:
+
+        version = None
+
+        if command in packages:
+            version = conda_package_version(
+                Path(executable), packages[command]
+            )
+
+        if version is None and command in version_commands:
             try:
-                p = subprocess.run([command, flag], capture_output=True, text=True, timeout=10, check=False)
-                versions[command] = (p.stdout or p.stderr).splitlines()[0][:180] if (p.stdout or p.stderr) else "Disponible (versión no determinada)"
-                break
-            except (OSError, subprocess.TimeoutExpired, IndexError):
-                versions[command] = "Disponible (versión no determinada)"
+                result = subprocess.run(
+                    [executable, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+
+                if result.returncode == 0:
+                    lines = (result.stdout or result.stderr).splitlines()
+                    if lines:
+                        version = lines[0].strip()
+
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+        versions[command] = (
+            version or "Disponible (versión no determinada)"
+        )
+
     return versions
 
 
@@ -364,7 +425,9 @@ def run_pipeline(args: argparse.Namespace) -> None:
             raise ValueError("Especifica --genome-fasta o --bowtie-index")
         index = args.bowtie_index.resolve()
     validate_index(index)
-    commands = ["cutadapt", "mapper.pl", "quantifier.pl"]
+    commands = ["cutadapt", "mapper.pl", "quantifier.pl", "bowtie"]
+    if args.genome_fasta is not None:
+        commands.append("bowtie-build")
     if args.fastqc:
         commands.append("fastqc")
     versions = require_tools(commands)

@@ -90,5 +90,35 @@ do
     echo "$file: PASS"
 done
 
+echo "=== 6. Validacion de procedencia ==="
+
+python3 - "$output" <<'PROVENANCE'
+import json
+import sys
+from pathlib import Path
+
+base = Path(sys.argv[1])
+
+expected = {
+    "cutadapt": "cutadapt 5.2 (py311hc303176_2)",
+    "mapper.pl": "mirdeep2 2.0.1.3 (hdfd78af_2)",
+    "quantifier.pl": "mirdeep2 2.0.1.3 (hdfd78af_2)",
+    "bowtie": "bowtie 1.3.1 (hb82490e_11)",
+    "bowtie-build": "bowtie 1.3.1 (hb82490e_11)",
+    "fastqc": "fastqc 0.12.1 (hdfd78af_0)"
+}
+
+for mode in ("docker", "nextflow/results"):
+    p = json.loads(
+        (base / mode / "provenance.json").read_text()
+    )
+
+    assert p["status"] == "COMPLETED"
+    assert p["validated_counts"] is True
+    assert p["tools"] == expected, p["tools"]
+
+    print(f"{mode}: PROVENANCE PASS")
+PROVENANCE
+
 echo "END-TO-END VALIDATION: PASS"
 echo "Resultados conservados en: $output"
