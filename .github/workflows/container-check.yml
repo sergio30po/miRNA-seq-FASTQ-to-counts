@@ -7,6 +7,9 @@ on:
       - .dockerignore
       - env/environment.yml
       - scripts/**
+      - bin/**
+      - config/**
+      - tests/run_e2e.sh
       - main.nf
       - nextflow.config
       - tests/fixtures/**
@@ -38,3 +41,6 @@ jobs:
             -stub-run
           test -s nf-ci-output/results/STUB_RUN.txt
           grep -q '^STUB RUN ONLY' nf-ci-output/results/STUB_RUN.txt
+
+      - name: End-to-end quantification test
+        run: bash tests/run_e2e.sh
